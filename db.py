@@ -727,7 +727,7 @@ def get_vehicle_last_service(
             {
                 "vehicle_number": row["vehicle_number"],
                 "last_service_date": row["last_service_date"],
-                "days_since_last_service": (today - last_service).days,
+                "days_since_last_service": max(0, (today - last_service).days),
             }
         )
     return result

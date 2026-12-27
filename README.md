@@ -55,6 +55,7 @@ maintenance expenses but does not record revenue or customer payments.
 ├── .streamlit/
 │   └── config.toml       # Dark slate and amber theme
 ├── docs/
+│   ├── ai-log.md
 │   ├── database_design.md
 │   ├── requirements.md
 │   └── test_cases.md
@@ -63,7 +64,8 @@ maintenance expenses but does not record revenue or customer payments.
 │   ├── test_api.py
 │   └── test_db.py
 ├── app.py                # Streamlit interface
-├── assistant.py          # Local question answering
+├── assistant.py          # Streamlit assistant API client
+├── assistant_service.py  # Backend-only assistant query logic
 ├── api.py                # FastAPI REST backend and SQLite access
 ├── api_client.py         # Streamlit's HTTP client for the backend
 ├── db.py                 # SQLite persistence, history, and live-job queries
