@@ -4,8 +4,9 @@ A local automotive maintenance dashboard for keeping service history, tracking
 spend, comparing service categories, and checking when each vehicle was last
 serviced. Built with Streamlit, Python, SQLite, Pandas, Plotly, and pytest.
 
-The SQLite file `vehicle.db` is auto-created in the project root on the first
-app run and is intentionally excluded from Git.
+The SQLite file `vehicle.db` is auto-created in the project root when the API
+starts and is intentionally excluded from Git. Streamlit accesses all persisted
+data through the FastAPI backend; it does not connect to SQLite directly.
 
 ## Features
 
@@ -26,6 +27,8 @@ app run and is intentionally excluded from Git.
   history without creating duplicates.
 - A local Garage Assistant for questions about vehicles due today/tomorrow,
   overdue or in-progress jobs, service counts, and maintenance spending.
+- A versioned FastAPI REST API for service and garage-job CRUD, analytics,
+  demo-data controls, and assistant answers.
 - Assistant filters for vehicle, service type, and date, plus sample-data and
   confirmation-protected clear controls in the assistant tab.
 - Two optional fictional live-job examples to explore the tracker.
@@ -40,6 +43,7 @@ maintenance expenses but does not record revenue or customer payments.
 
 - Python 3.10+
 - Streamlit
+- FastAPI, Pydantic, Uvicorn, and HTTPX
 - SQLite3 (Python standard library)
 - Pandas and Plotly
 - pytest
@@ -56,9 +60,12 @@ maintenance expenses but does not record revenue or customer payments.
 │   └── test_cases.md
 ├── tests/
 │   ├── test_assistant.py
+│   ├── test_api.py
 │   └── test_db.py
 ├── app.py                # Streamlit interface
 ├── assistant.py          # Local question answering
+├── api.py                # FastAPI REST backend and SQLite access
+├── api_client.py         # Streamlit's HTTP client for the backend
 ├── db.py                 # SQLite persistence, history, and live-job queries
 ├── requirements.txt
 └── README.md
@@ -73,6 +80,13 @@ py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+python -m uvicorn api:app --reload
+```
+
+In a second PowerShell terminal, activate the same environment and run:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
 streamlit run app.py
 ```
 
@@ -86,10 +100,24 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+python -m uvicorn api:app --reload
+```
+
+In a second terminal, activate the same environment and run:
+
+```bash
+source .venv/bin/activate
 streamlit run app.py
 ```
 
-Open the local URL printed by Streamlit. If the database is empty, open the
+Open the local URL printed by Streamlit. The API runs at
+`http://127.0.0.1:8000`, with interactive docs at `/docs`. The API creates
+`vehicle.db` on startup. To use a different database file, set
+`VEHICLE_DB_PATH` before starting Uvicorn. If the API is hosted elsewhere, set
+`VEHICLE_API_URL` to its versioned base URL (for example,
+`https://api.example.com/api/v1`) before starting Streamlit.
+
+If the database is empty, open the
 **Garage Assistant** tab and load sample service records to explore the charts,
 or open **Add Service Record** to enter real history. Filters, sample-data
 controls, and the clear-data confirmation are all in the assistant tab.
@@ -111,8 +139,8 @@ available and offers a maintenance-spend comparison instead.
 python -m pytest
 ```
 
-Database tests use pytest's `tmp_path`; they do not create or modify the
-project's `vehicle.db`.
+Database and API tests use pytest's `tmp_path`; they do not create or modify
+the project's `vehicle.db`.
 
 ## Database schema
 
@@ -126,7 +154,9 @@ The local `vehicle.db` file contains the required `services` table:
 | `service_date` | TEXT | Required ISO date (`YYYY-MM-DD`) |
 | `cost` | REAL | Required; nonnegative check |
 
-Indexes cover `service_type` and `vehicle_number`. See
+Indexes cover `service_type` and `vehicle_number`. The backend owns database
+connections and all SQL operations. The Streamlit app uses `api_client.py` to
+call the `/api/v1` endpoints. See
 [`docs/database_design.md`](docs/database_design.md) for the ER diagram and
 feature query details. The separate `service_jobs` table tracks active garage
 work without changing the `services` schema. Jobs are entered manually; the
