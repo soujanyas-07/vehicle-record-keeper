@@ -346,6 +346,30 @@ def get_service_jobs(
     return jobs
 
 
+def get_service_job_by_id(
+    job_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> dict[str, Any] | None:
+    """Return one garage job by ID, including its days-until-completion value."""
+    with _connect(db_path) as connection:
+        row = connection.execute(
+            """
+            SELECT job_id, vehicle_number, service_description, garage_name, start_date,
+                   estimated_completion_date, actual_completion_date, status,
+                   estimated_cost, final_cost, service_id
+            FROM service_jobs
+            WHERE job_id = ?
+            """,
+            (job_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    job = dict(row)
+    job["days_until_completion"] = (
+        date.fromisoformat(job["estimated_completion_date"]) - date.today()
+    ).days
+    return job
+
+
 def update_service_job(
     job_id: int,
     vehicle_number: str,
@@ -395,6 +419,17 @@ def update_service_job(
         return True
 
 
+def delete_service_job(
+    job_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> bool:
+    """Delete one garage job without deleting its linked service-history row."""
+    with _connect(db_path) as connection:
+        cursor = connection.execute(
+            "DELETE FROM service_jobs WHERE job_id = ?", (job_id,)
+        )
+        return cursor.rowcount > 0
+
+
 def add_service(
     vehicle_number: str,
     service_type: str,
@@ -426,6 +461,22 @@ def get_all_services(db_path: str | Path = DEFAULT_DB_PATH) -> list[dict[str, An
             """
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def get_service_by_id(
+    service_id: int, db_path: str | Path = DEFAULT_DB_PATH
+) -> dict[str, Any] | None:
+    """Return one service record by ID, or ``None`` when it does not exist."""
+    with _connect(db_path) as connection:
+        row = connection.execute(
+            """
+            SELECT service_id, vehicle_number, service_type, service_date, cost
+            FROM services
+            WHERE service_id = ?
+            """,
+            (service_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
 
 
 def get_filtered_services(
