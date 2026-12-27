@@ -1,24 +1,23 @@
-"""Automotive service-history dashboard powered by Streamlit and SQLite."""
+"""Automotive service-history dashboard powered by Streamlit and the REST API."""
 
 from __future__ import annotations
 
 import html
-import os
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from assistant import answer_question
-from db import (
+from api_client import (
+    APIClientError,
     JOB_STATUSES,
     add_service,
+    answer_question,
     clear_all_services,
-    delete_service,
     create_service_job,
+    delete_service,
     get_all_services,
     get_cost_by_service_type,
     get_filtered_services,
@@ -28,7 +27,6 @@ from db import (
     get_total_cost,
     get_total_services,
     get_vehicle_last_service,
-    init_db,
     seed_sample_data,
     seed_sample_jobs,
     update_service,
@@ -36,7 +34,6 @@ from db import (
 )
 
 CURRENCY_SYMBOL = "₹"
-DB_PATH = Path(os.environ.get("VEHICLE_DB_PATH", Path(__file__).resolve().with_name("vehicle.db")))
 SERVICE_TYPES = [
     "Oil Change",
     "Tire Rotation",
@@ -237,7 +234,7 @@ def _format_table(frame: pd.DataFrame) -> None:
 
 def _clear_data() -> None:
     """Clear records after the assistant-tab confirmation has been checked."""
-    removed = clear_all_services(DB_PATH)
+    removed = clear_all_services()
     st.session_state["confirm_clear_data"] = False
     st.session_state["assistant_vehicle"] = "All vehicles"
     st.session_state["assistant_service_type"] = "All service types"
@@ -276,15 +273,15 @@ def _plotly_layout(figure: Any, *, height: int = 330) -> Any:
 
 def _render_overview(filters: dict[str, Any], records: list[dict[str, Any]]) -> None:
     """Render headline metrics, analytics, trend, and maintenance tracker."""
-    count = get_total_services(DB_PATH)
-    total_cost = get_total_cost(DB_PATH)
+    count = get_total_services()
+    total_cost = get_total_cost()
     vehicles = {row["vehicle_number"] for row in records}
-    vehicles.update(job["vehicle_number"] for job in get_service_jobs(DB_PATH))
+    vehicles.update(job["vehicle_number"] for job in get_service_jobs())
     latest = max(
         (row["service_date"] for row in records),
         default="No services recorded",
     )
-    common = get_most_common_service(DB_PATH)
+    common = get_most_common_service()
     common_name = " / ".join(row["service_type"] for row in common) if common else "—"
     common_count = common[0]["service_count"] if common else 0
     common_share = common[0]["share_percent"] if common else 0.0
@@ -324,7 +321,6 @@ def _render_overview(filters: dict[str, Any], records: list[dict[str, Any]]) -> 
     st.subheader("Service type-wise total cost")
     st.caption("The charts animate on load and reveal as you scroll.")
     cost_rows = get_cost_by_service_type(
-        DB_PATH,
         vehicle_number=filters["vehicle_number"],
         service_type=filters["service_type"],
         start_date=filters["start_date"],
@@ -427,7 +423,6 @@ def _render_overview(filters: dict[str, Any], records: list[dict[str, Any]]) -> 
         )
 
     spend_rows = get_monthly_spend(
-        DB_PATH,
         vehicle_number=filters["vehicle_number"],
         service_type=filters["service_type"],
         start_date=filters["start_date"],
@@ -472,7 +467,6 @@ def _render_overview(filters: dict[str, Any], records: list[dict[str, Any]]) -> 
         st.info("No monthly spend matches the current quick filters.")
 
     tracker_rows = get_vehicle_last_service(
-        DB_PATH,
         vehicle_number=filters["vehicle_number"],
         service_type=filters["service_type"],
         start_date=filters["start_date"],
@@ -530,7 +524,7 @@ def _render_service_job_tracker() -> None:
         "Track work while a vehicle is at the garage. Completing a job adds its "
         "actual date and final cost to Service History."
     )
-    jobs = get_service_jobs(DB_PATH)
+    jobs = get_service_jobs()
     active_jobs = [
         job for job in jobs if job["status"] in {"Scheduled", "In progress", "Waiting for parts"}
     ]
@@ -595,7 +589,7 @@ def _render_service_job_tracker() -> None:
             icon=":material/dataset:",
             key="load_sample_jobs",
         ):
-            inserted = seed_sample_jobs(DB_PATH)
+            inserted = seed_sample_jobs()
             if inserted:
                 st.toast(f"Added {inserted} sample garage jobs.")
             st.rerun()
@@ -662,7 +656,6 @@ def _render_service_job_tracker() -> None:
                     expected_date.isoformat(),
                     status,
                     float(estimated_cost),
-                    DB_PATH,
                 )
             except ValueError as exc:
                 st.error(str(exc))
@@ -775,7 +768,6 @@ def _render_service_job_tracker() -> None:
                         edit_expected.isoformat(),
                         edit_status,
                         float(edit_estimate),
-                        DB_PATH,
                         actual_completion_date=(
                             actual_date.isoformat()
                             if edit_status == "Completed" and actual_date
@@ -858,7 +850,6 @@ def _render_add_form() -> None:
                     resolved_type,
                     service_date.isoformat(),
                     float(cost),
-                    DB_PATH,
                 )
             except ValueError as exc:
                 st.error(str(exc))
@@ -921,7 +912,6 @@ def _render_manage_records(records: list[dict[str, Any]]) -> None:
                     resolved_type,
                     service_date.isoformat(),
                     float(cost),
-                    DB_PATH,
                 )
             except ValueError as exc:
                 st.error(str(exc))
@@ -940,7 +930,7 @@ def _render_manage_records(records: list[dict[str, Any]]) -> None:
             key=f"delete_record_{record_id}",
             disabled=not st.session_state.get(f"confirm_delete_{record_id}", False),
         ):
-            if delete_service(record_id, DB_PATH):
+            if delete_service(record_id):
                 st.toast("Service record deleted.", icon=":material/delete:")
                 st.rerun()
             st.warning("That record no longer exists.")
@@ -998,7 +988,6 @@ def _render_history(records: list[dict[str, Any]]) -> None:
             service_types=active["types"],
             start_date=active["start"],
             end_date=active["end"],
-            db_path=DB_PATH,
         )
     st.caption(f"{len(filtered):,} matching service record(s)")
     if filtered:
@@ -1023,7 +1012,7 @@ def _render_garage_assistant(records: list[dict[str, Any]]) -> None:
         "Answers are calculated from your local records. Filters here apply to "
         "service-history and spending answers; due-job answers use the selected vehicle."
     )
-    jobs = get_service_jobs(DB_PATH)
+    jobs = get_service_jobs()
     vehicle_options = sorted(
         {row["vehicle_number"] for row in records}
         | {job["vehicle_number"] for job in jobs}
@@ -1084,7 +1073,6 @@ def _render_garage_assistant(records: list[dict[str, Any]]) -> None:
                 service_type=filters["service_type"],
                 start_date=filters["start_date"],
                 end_date=filters["end_date"],
-                db_path=DB_PATH,
             )
         )
         selected_jobs = [
@@ -1116,7 +1104,7 @@ def _render_garage_assistant(records: list[dict[str, Any]]) -> None:
             icon=":material/dataset:",
             key="assistant_load_sample_records",
         ):
-            inserted = seed_sample_data(DB_PATH)
+            inserted = seed_sample_data()
             if inserted:
                 st.toast(f"Loaded {inserted} sample service records.")
             else:
@@ -1127,7 +1115,7 @@ def _render_garage_assistant(records: list[dict[str, Any]]) -> None:
             icon=":material/build:",
             key="assistant_load_sample_jobs",
         ):
-            inserted = seed_sample_jobs(DB_PATH)
+            inserted = seed_sample_jobs()
             if inserted:
                 st.toast(f"Loaded {inserted} sample garage jobs.")
             else:
@@ -1212,7 +1200,6 @@ def _render_garage_assistant(records: list[dict[str, Any]]) -> None:
         else:
             response = answer_question(
                 prompt,
-                DB_PATH,
                 vehicle_number=filters["vehicle_number"],
                 service_type=filters["service_type"],
                 start_date=None if invalid_range else filters["start_date"],
@@ -1223,33 +1210,37 @@ def _render_garage_assistant(records: list[dict[str, Any]]) -> None:
             st.markdown(response)
 
 
-init_db(DB_PATH)
-all_records = get_all_services(DB_PATH)
-overview_tab, jobs_tab, add_tab, history_tab, assistant_tab = st.tabs(
-    [
-        "Overview & Analytics",
-        "Live Garage Jobs",
-        "Add Service Record",
-        "Service History",
-        "Garage Assistant",
-    ],
-    key="vehicle_service_tabs",
-)
-with overview_tab:
-    _render_overview(
-        {
-            "vehicle_number": None,
-            "service_type": None,
-            "start_date": None,
-            "end_date": None,
-        },
-        all_records,
+try:
+    all_records = get_all_services()
+    overview_tab, jobs_tab, add_tab, history_tab, assistant_tab = st.tabs(
+        [
+            "Overview & Analytics",
+            "Live Garage Jobs",
+            "Add Service Record",
+            "Service History",
+            "Garage Assistant",
+        ],
+        key="vehicle_service_tabs",
     )
-with jobs_tab:
-    _render_service_job_tracker()
-with add_tab:
-    _render_add_form()
-with history_tab:
-    _render_history(all_records)
-with assistant_tab:
-    _render_garage_assistant(all_records)
+    with overview_tab:
+        _render_overview(
+            {
+                "vehicle_number": None,
+                "service_type": None,
+                "start_date": None,
+                "end_date": None,
+            },
+            all_records,
+        )
+    with jobs_tab:
+        _render_service_job_tracker()
+    with add_tab:
+        _render_add_form()
+    with history_tab:
+        _render_history(all_records)
+    with assistant_tab:
+        _render_garage_assistant(all_records)
+except APIClientError as exc:
+    st.error(f"Vehicle API is unavailable: {exc}")
+    st.info("Start the backend with `python -m uvicorn api:app --reload`.")
+    st.stop()
