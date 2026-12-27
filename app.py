@@ -10,11 +10,11 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from assistant import answer_question
 from api_client import (
     APIClientError,
     JOB_STATUSES,
     add_service,
-    answer_question,
     clear_all_services,
     create_service_job,
     delete_service,
@@ -759,6 +759,8 @@ def _render_service_job_tracker() -> None:
                 )
             if save_job:
                 try:
+                    if edit_status == "Completed" and float(final_cost) <= 0:
+                        raise ValueError("Final cost must be greater than zero.")
                     update_service_job(
                         selected_id,
                         edit_vehicle,
@@ -906,6 +908,8 @@ def _render_manage_records(records: list[dict[str, Any]]) -> None:
         if save_changes:
             try:
                 resolved_type = _resolve_service_type(selected_type, custom_type)
+                if float(cost) <= 0:
+                    raise ValueError("Cost must be greater than zero.")
                 update_service(
                     record_id,
                     vehicle_number,

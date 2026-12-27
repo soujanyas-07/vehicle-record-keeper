@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import api_client
 from api import create_app
+from db import add_service
 
 
 @pytest.fixture
@@ -110,6 +111,15 @@ def test_service_crud_and_patch(client):
                 "vehicle_number": "KA01AB1234",
                 "service_type": "Oil Change",
                 "service_date": "2025-01-10",
+                "cost": 0,
+            },
+            "cost",
+        ),
+        (
+            {
+                "vehicle_number": "KA01AB1234",
+                "service_type": "Oil Change",
+                "service_date": "2025-01-10",
                 "cost": -1,
             },
             "cost",
@@ -144,15 +154,81 @@ def test_missing_resource_and_invalid_filter_range_statuses(client):
     )
 
 
+def test_future_service_dates_are_rejected_for_create_put_and_patch(client):
+    future_date = (date.today() + timedelta(days=1)).isoformat()
+    valid_payload = {
+        "vehicle_number": "KA01AB1234",
+        "service_type": "Oil Change",
+        "service_date": date.today().isoformat(),
+        "cost": 1200,
+    }
+
+    created = client.post(
+        "/api/v1/services",
+        json={**valid_payload, "service_date": future_date},
+    )
+    assert created.status_code == 422
+    assert "future" in created.json()["detail"][0]["message"].lower()
+
+    record = _service(client, **valid_payload)
+    service_id = record["service_id"]
+    replacement = client.put(
+        f"/api/v1/services/{service_id}",
+        json={**valid_payload, "service_date": future_date},
+    )
+    patch = client.patch(
+        f"/api/v1/services/{service_id}",
+        json={"service_date": future_date},
+    )
+    assert replacement.status_code == 422
+    assert patch.status_code == 422
+
+
+def test_zero_service_cost_is_rejected_for_create_and_patch(client):
+    create = client.post(
+        "/api/v1/services",
+        json={
+            "vehicle_number": "KA01AB1234",
+            "service_type": "Oil Change",
+            "service_date": date.today().isoformat(),
+            "cost": 0,
+        },
+    )
+    record = _service(client, service_date=date.today().isoformat())
+    patch = client.patch(
+        f"/api/v1/services/{record['service_id']}",
+        json={"cost": 0},
+    )
+
+    assert create.status_code == 422
+    assert patch.status_code == 422
+
+
+def test_last_service_tracker_clamps_legacy_future_records(client):
+    future_date = (date.today() + timedelta(days=3)).isoformat()
+    add_service(
+        "KA01AB1234",
+        "Legacy future service",
+        future_date,
+        1200,
+        client.app.state.db_path,
+    )
+
+    tracker = client.get("/api/v1/analytics/vehicles/last-service").json()
+
+    assert tracker[0]["last_service_date"] == future_date
+    assert tracker[0]["days_since_last_service"] == 0
+
+
 def test_analytics_cover_count_ties_cost_and_monthly_spend(client):
     _service(client, service_type="Oil Change", service_date="2025-01-10", cost=100)
     _service(client, service_type="Brake Service", service_date="2025-01-12", cost=250)
     _service(client, service_type="Oil Change", service_date="2025-02-01", cost=300)
-    _service(client, service_type="Brake Service", service_date="2025-02-02", cost=0)
+    _service(client, service_type="Brake Service", service_date="2025-02-02", cost=100)
 
     assert client.get("/api/v1/analytics/services/count").json() == {"total": 4}
     assert client.get("/api/v1/analytics/services/total-cost").json() == {
-        "total_cost": 650.0
+        "total_cost": 750.0
     }
     common = client.get("/api/v1/analytics/services/most-common").json()
     assert {item["service_type"] for item in common} == {
@@ -164,12 +240,12 @@ def test_analytics_cover_count_ties_cost_and_monthly_spend(client):
     costs = client.get("/api/v1/analytics/services/cost-by-type").json()
     assert {row["service_type"]: row["total_cost"] for row in costs} == {
         "Oil Change": 400.0,
-        "Brake Service": 250.0,
+        "Brake Service": 350.0,
     }
     monthly = client.get("/api/v1/analytics/services/monthly-spend").json()
     assert {row["month"]: row["total_cost"] for row in monthly} == {
         "2025-01": 350.0,
-        "2025-02": 300.0,
+        "2025-02": 400.0,
     }
     daily = client.get(
         "/api/v1/analytics/services/daily-spend",
@@ -275,6 +351,28 @@ def test_job_validation_and_due_routes(client):
         json={**job_payload, "estimated_cost": -1},
     )
     assert invalid.status_code == 422
+
+    future_completion = client.post(
+        "/api/v1/jobs",
+        json={
+            **job_payload,
+            "status": "Completed",
+            "actual_completion_date": (date.today() + timedelta(days=1)).isoformat(),
+            "final_cost": 900,
+        },
+    )
+    assert future_completion.status_code == 422
+
+    zero_final_cost = client.post(
+        "/api/v1/jobs",
+        json={
+            **job_payload,
+            "status": "Completed",
+            "actual_completion_date": date.today().isoformat(),
+            "final_cost": 0,
+        },
+    )
+    assert zero_final_cost.status_code == 422
 
 
 def test_assistant_endpoint_uses_api_database(client):

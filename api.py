@@ -20,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-from assistant import answer_question
+from assistant_service import answer_question
 from db import (
     DEFAULT_DB_PATH,
     add_service,
@@ -68,6 +68,14 @@ def _strict_iso_date(value: object, label: str) -> date:
     return parsed
 
 
+def _validate_service_date(value: object) -> date:
+    """Require a strict ISO service date no later than today."""
+    parsed = _strict_iso_date(value, "Service date")
+    if parsed > date.today():
+        raise ValueError("Service date cannot be in the future.")
+    return parsed
+
+
 class APIModel(BaseModel):
     """Base request model that rejects misspelled or unsupported fields."""
 
@@ -80,7 +88,7 @@ class ServiceWrite(APIModel):
     vehicle_number: str = Field(min_length=1, max_length=24)
     service_type: str = Field(min_length=1, max_length=100)
     service_date: date
-    cost: float = Field(ge=0, allow_inf_nan=False)
+    cost: float = Field(gt=0, allow_inf_nan=False)
 
     @field_validator("vehicle_number", "service_type", mode="before")
     @classmethod
@@ -101,7 +109,7 @@ class ServiceWrite(APIModel):
     @field_validator("service_date", mode="before")
     @classmethod
     def strict_service_date(cls, value: object) -> date:
-        return _strict_iso_date(value, "Service date")
+        return _validate_service_date(value)
 
 
 class ServicePatch(APIModel):
@@ -110,7 +118,7 @@ class ServicePatch(APIModel):
     vehicle_number: str | None = Field(default=None, min_length=1, max_length=24)
     service_type: str | None = Field(default=None, min_length=1, max_length=100)
     service_date: date | None = None
-    cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    cost: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="before")
     @classmethod
@@ -139,7 +147,7 @@ class ServicePatch(APIModel):
     @field_validator("service_date", mode="before")
     @classmethod
     def strict_service_date(cls, value: object) -> date:
-        return _strict_iso_date(value, "Service date")
+        return _validate_service_date(value)
 
 
 class ServiceJobWrite(APIModel):
@@ -153,7 +161,7 @@ class ServiceJobWrite(APIModel):
     status: ServiceStatus
     estimated_cost: float = Field(ge=0, allow_inf_nan=False)
     actual_completion_date: date | None = None
-    final_cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    final_cost: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @field_validator("vehicle_number", "service_description", "garage_name", mode="before")
     @classmethod
@@ -193,6 +201,11 @@ class ServiceJobWrite(APIModel):
             raise ValueError(
                 "Actual completion date cannot be before the start date."
             )
+        if (
+            self.actual_completion_date is not None
+            and self.actual_completion_date > date.today()
+        ):
+            raise ValueError("Actual completion date cannot be in the future.")
         if self.status == "Completed":
             if self.actual_completion_date is None:
                 raise ValueError(
