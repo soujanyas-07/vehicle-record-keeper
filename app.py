@@ -322,7 +322,7 @@ def _render_overview(filters: dict[str, Any], records: list[dict[str, Any]]) -> 
         return
 
     st.subheader("Service type-wise total cost")
-    st.caption("Scroll to reveal the charts; changing filters animates the values.")
+    st.caption("The charts animate on load and reveal as you scroll.")
     cost_rows = get_cost_by_service_type(
         DB_PATH,
         vehicle_number=filters["vehicle_number"],
