@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from assistant import answer_question
+from assistant_service import answer_question
 from db import add_service, create_service_job, init_db
 
 
