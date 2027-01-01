@@ -41,7 +41,6 @@ SERVICE_TYPES = [
     "Battery Replacement",
     "General Service",
     "AC Repair",
-    "Wheel Alignment",
     "Engine Tune-up",
 ]
 CUSTOM_SERVICE = "Other (Custom)"
